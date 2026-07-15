@@ -1,0 +1,23 @@
+[
+  {
+    "id": "return_window_30_days",
+    "natural_language": "Full refund is available within 30 days of purchase for unused items in original packaging",
+    "variables": ["days_since_purchase", "item_condition", "packaging"],
+    "z3_expression": "And(days_since_purchase <= 30, item_condition == 1, packaging == 1)",
+    "category": "return"
+  },
+  {
+    "id": "final_sale_no_return",
+    "natural_language": "Items marked Final Sale are not eligible for returns or refunds",
+    "variables": ["item_tag"],
+    "z3_expression": "Not(item_tag == 1)",
+    "category": "return"
+  },
+  {
+    "id": "max_one_promo_code",
+    "natural_language": "A maximum of one promotional code may be applied per order",
+    "variables": ["promo_codes_applied"],
+    "z3_expression": "promo_codes_applied <= 1",
+    "category": "discount"
+  }
+]

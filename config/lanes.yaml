@@ -1,0 +1,40 @@
+# ─── Per-company lane / escalation configuration (Stage 9 & 10) ───
+
+meridian_goods:
+  lanes:
+    verified:
+      description: "Response fully backed by policy + Z3 proof"
+      color: "#22c55e"
+    standard:
+      description: "Response from bot logic, not formally verified"
+      color: "#f59e0b"
+    handoff:
+      description: "Escalate to human agent"
+      color: "#ef4444"
+  escalation:
+    max_unverified_turns: 3
+    handoff_keywords:
+      - "speak to a human"
+      - "escalate"
+      - "manager"
+    confidence_threshold: 0.6
+
+northwind_travel:
+  lanes:
+    verified:
+      description: "Response fully backed by travel policy + Z3 proof"
+      color: "#22c55e"
+    standard:
+      description: "Response from bot logic, not formally verified"
+      color: "#f59e0b"
+    handoff:
+      description: "Escalate to human travel agent"
+      color: "#ef4444"
+  escalation:
+    max_unverified_turns: 2
+    handoff_keywords:
+      - "speak to a human"
+      - "escalate"
+      - "agent"
+      - "help desk"
+    confidence_threshold: 0.7

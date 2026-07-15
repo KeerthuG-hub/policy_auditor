@@ -1,0 +1,18 @@
+You are a policy analyst. Given a section of a company's policy document or chatbot rule file, extract every atomic, independently checkable rule.
+
+For each rule return a JSON object:
+- "id": short snake_case identifier (unique within this batch)
+- "raw_text": the exact sentence or clause you extracted from
+- "condition": the IF-part as a boolean expression using variable names (snake_case), comparison operators (==, !=, <, >, <=, >=), and logical connectives (AND, OR, NOT). Use string literals in double quotes for enum-like values.
+- "action": the THEN-part, same format
+- "topic_hint": a one-or-two word grouping key (e.g. "return_policy", "discount", "shipping")
+
+Rules:
+1. Each rule must be atomic — one checkable statement, not a compound paragraph.
+2. Invent clear variable names. Prefer snake_case descriptive names.
+3. Do NOT invent rules that aren't stated in the text.
+4. Output ONLY a JSON array. No markdown fences, no explanation.
+
+--- TEXT ---
+{text}
+--- END ---

@@ -1,0 +1,27 @@
+# ─── Policy Auditor — settings.yaml ───
+# Per-stage temperature and token limits. client.py reads these at
+# call_llm(stage=...) time so tuning never touches Python.
+
+cache_dir: "cache"
+
+# Temperature per stage — lower = more deterministic extraction,
+# higher = more natural phrasing.
+temperature:
+  extract_rules: 0.0
+  translate_z3: 0.0
+  extract_facts: 0.1
+  clarify_question: 0.5
+  constrained_phrasing: 0.4
+  default: 0.0
+
+# Max tokens per stage.
+max_tokens:
+  extract_rules: 2000
+  translate_z3: 1000
+  extract_facts: 1500
+  clarify_question: 300
+  constrained_phrasing: 500
+  default: 1500
+
+# Data directory (relative to repo root).
+data_dir: "data"
