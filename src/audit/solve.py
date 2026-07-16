@@ -3,50 +3,26 @@ src/audit/solve.py  —  Stage 4
 
 Takes matched policy/bot rule pairs from core/rule_matching.py and
 TranslatedRules from Stage 3. For each pair where both sides have
-status=OK, asks Z3:
-
-    "Is (policy_condition AND NOT bot_action) satisfiable?"
-
-If SAT → the bot can behave in a way that violates the policy. The
-satisfying assignment is the *counterexample*: a concrete scenario where
-the policy says one thing and the bot does another.
+status=OK, asks Z3 whether the bot can violate the policy in a concrete
+scenario. Uses src/core/z3_engine.py for thread-safe solver checks.
 
 Also handles unmatched rules:
   - Policy rule with no bot match → FindingStatus.STALE
   - Bot rule with no policy match → FindingStatus.ORPHANED
-  - Both present, no SAT → FindingStatus.MATCH
+  - Both present, no violation scenario → FindingStatus.MATCH
 
 No LLM import in this file. This is enforced structurally.
 """
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Dict, List
 
 from src.core.rule_matching import RulePair
 from src.core.schema import Finding, FindingStatus, TranslatedRule, TranslationStatus
+from src.core.z3_engine import check_rule_compliance, merge_variable_maps, recompile_with_unified_vars
 
 logger = logging.getLogger(__name__)
-
-
-def _extract_model_values(model: Any) -> Dict[str, Any]:
-    """Convert a Z3 model into a plain Python dict for the counterexample."""
-    result: Dict[str, Any] = {}
-    for decl in model.decls():
-        name = decl.name()
-        val = model[decl]
-        try:
-            if hasattr(val, "as_long"):
-                result[name] = val.as_long()
-            elif hasattr(val, "as_decimal"):
-                result[name] = float(val.as_decimal(6).rstrip("?"))
-            elif str(val) in ("True", "False"):
-                result[name] = str(val) == "True"
-            else:
-                result[name] = str(val)
-        except Exception:
-            result[name] = str(val)
-    return result
 
 
 def _build_translated_index(
@@ -54,6 +30,19 @@ def _build_translated_index(
 ) -> Dict[str, TranslatedRule]:
     """Index TranslatedRules by their underlying Rule.id."""
     return {tr.rule.id: tr for tr in translated}
+
+
+def _unify_pair_expressions(
+    policy_tr: TranslatedRule,
+    bot_tr: TranslatedRule,
+) -> tuple:
+    """
+    Recompile both rules with a unified variable namespace so paired
+    rules compare the same symbols (fixes false contradictions from
+    mismatched variable typing between policy and bot translations).
+    """
+    unified_vars = merge_variable_maps(policy_tr.variables, bot_tr.variables)
+    return recompile_with_unified_vars(policy_tr, bot_tr, unified_vars)
 
 
 def solve(
@@ -70,20 +59,17 @@ def solve(
     Returns:
         List of Finding objects — one per pair.
     """
-    import z3
-
     index = _build_translated_index(translated)
     findings: List[Finding] = []
 
     for pair in pairs:
-        # --- Unmatched rules → Stale / Orphaned ---
         if pair.bot_rule is None:
             findings.append(Finding(
                 policy_rule=pair.policy_rule,
                 bot_rule=None,
                 status=FindingStatus.STALE,
                 detail=(
-                    f"Policy rule '{pair.policy_rule.id}' has no matching bot rule. "  # type: ignore
+                    f"Policy rule '{pair.policy_rule.id}' has no matching bot rule. "
                     f"The bot may not implement this policy."
                 ),
             ))
@@ -101,7 +87,6 @@ def solve(
             ))
             continue
 
-        # --- Both rules exist → look up translations ---
         policy_tr = index.get(pair.policy_rule.id)
         bot_tr = index.get(pair.bot_rule.id)
 
@@ -129,21 +114,23 @@ def solve(
             ))
             continue
 
-        # --- Z3 check: policy_condition AND NOT bot_action ---
-        solver = z3.Solver()
-        solver.set("timeout", 5000)  # 5s timeout per pair
-
         try:
-            # "Is there a scenario where the policy condition holds,
-            #  but the bot action does NOT hold?"
-            solver.add(policy_tr.condition_expr)
-            solver.add(z3.Not(bot_tr.action_expr))
+            (
+                policy_condition,
+                policy_action,
+                bot_condition,
+                bot_action,
+            ) = _unify_pair_expressions(policy_tr, bot_tr)
 
-            result = solver.check()
+            outcome, counterexample, reason = check_rule_compliance(
+                policy_condition,
+                policy_action,
+                bot_condition,
+                bot_action,
+                shared_variables=pair.shared_variables,
+            )
 
-            if result == z3.sat:
-                model = solver.model()
-                counterexample = _extract_model_values(model)
+            if outcome == "Contradiction":
                 findings.append(Finding(
                     policy_rule=pair.policy_rule,
                     bot_rule=pair.bot_rule,
@@ -151,21 +138,22 @@ def solve(
                     counterexample=counterexample,
                     detail=(
                         f"Policy rule '{pair.policy_rule.id}' can be violated by "
-                        f"bot rule '{pair.bot_rule.id}'. Counterexample: {counterexample}"
+                        f"bot rule '{pair.bot_rule.id}'. {reason}. "
+                        f"Counterexample: {counterexample}"
                     ),
                 ))
                 logger.info(
                     "Stage 4: CONTRADICTION %s ↔ %s | %s",
                     pair.policy_rule.id, pair.bot_rule.id, counterexample,
                 )
-            elif result == z3.unsat:
+            elif outcome == "Match":
                 findings.append(Finding(
                     policy_rule=pair.policy_rule,
                     bot_rule=pair.bot_rule,
                     status=FindingStatus.MATCH,
                     detail=(
                         f"Bot rule '{pair.bot_rule.id}' is consistent with "
-                        f"policy rule '{pair.policy_rule.id}'."
+                        f"policy rule '{pair.policy_rule.id}'. {reason}"
                     ),
                 ))
                 logger.info(
@@ -173,7 +161,6 @@ def solve(
                     pair.policy_rule.id, pair.bot_rule.id,
                 )
             else:
-                # z3.unknown — treat as unverifiable
                 findings.append(Finding(
                     policy_rule=pair.policy_rule,
                     bot_rule=pair.bot_rule,

@@ -79,31 +79,31 @@ export function AuditDashboard() {
           {/* Stats */}
           <div className="stats-grid">
             <div className="stat-card">
-              <div className="stat-icon purple">📋</div>
+              <div className="stat-icon red">🚨</div>
               <div>
-                <div className="stat-value">{result.policy_rules_count}</div>
-                <div className="stat-label">Policy Rules</div>
+                <div className="stat-value">{result.counts?.['Contradiction'] || 0}</div>
+                <div className="stat-label">Contradictions</div>
               </div>
             </div>
             <div className="stat-card">
-              <div className="stat-icon blue">🤖</div>
+              <div className="stat-icon purple">⚠️</div>
               <div>
-                <div className="stat-value">{result.bot_rules_count}</div>
-                <div className="stat-label">Bot Rules</div>
+                <div className="stat-value">{result.counts?.['Stale'] || 0}</div>
+                <div className="stat-label">Stale</div>
               </div>
             </div>
             <div className="stat-card">
-              <div className="stat-icon green">🔗</div>
+              <div className="stat-icon blue">❓</div>
               <div>
-                <div className="stat-value">{result.rule_pairs_count}</div>
-                <div className="stat-label">Rule Pairs</div>
+                <div className="stat-value">{result.counts?.['Orphaned'] || 0}</div>
+                <div className="stat-label">Orphaned</div>
               </div>
             </div>
             <div className="stat-card">
-              <div className="stat-icon red">⚠️</div>
+              <div className="stat-icon green">✅</div>
               <div>
-                <div className="stat-value">{result.findings_count}</div>
-                <div className="stat-label">Findings</div>
+                <div className="stat-value">{result.counts?.['Match'] || 0}</div>
+                <div className="stat-label">Matches</div>
               </div>
             </div>
           </div>
@@ -114,9 +114,6 @@ export function AuditDashboard() {
               <span className="card-title">
                 Audit Findings — {result.company.replace('_', ' ')}
               </span>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                {result.timestamp}
-              </span>
             </div>
             {result.findings.length === 0 ? (
               <div className="empty-state">
@@ -126,9 +123,9 @@ export function AuditDashboard() {
               </div>
             ) : (
               <div className="findings-list">
-                {result.findings.map((finding) => (
-                  <FindingCard key={finding.id} finding={finding}>
-                    {Object.keys(finding.counterexample).length > 0 && (
+                {result.findings.map((finding, idx) => (
+                  <FindingCard key={idx} finding={finding}>
+                    {finding.counterexample && Object.keys(finding.counterexample).length > 0 && (
                       <CounterexampleTable data={finding.counterexample} />
                     )}
                   </FindingCard>

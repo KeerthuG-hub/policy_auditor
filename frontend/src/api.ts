@@ -7,22 +7,20 @@ const API_BASE = ''  // Vite proxy handles /audit and /chat
 // ── Types ──────────────────────────────────────────────────
 
 export interface Finding {
-  id: string
-  title: string
-  description: string
-  severity: 'critical' | 'high' | 'medium' | 'low' | 'info'
-  counterexample: Record<string, unknown>
-  recommendation: string
+  status: string
+  policy_rule_id: string | null
+  policy_rule_text: string | null
+  bot_rule_id: string | null
+  bot_rule_text: string | null
+  counterexample: Record<string, unknown> | null
+  detail: string
 }
 
 export interface AuditSummary {
   id: string
   company: string
-  timestamp: string
-  policy_rules_count: number
-  bot_rules_count: number
-  rule_pairs_count: number
   findings_count: number
+  counts: Record<string, number>
   findings: Finding[]
 }
 

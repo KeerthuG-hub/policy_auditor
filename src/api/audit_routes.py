@@ -55,10 +55,11 @@ def run_audit(req: AuditRunRequest) -> AuditSummaryResponse:
     """Execute the full audit pipeline (Stages 1–6)."""
     try:
         chunks = ingest(req.company)
-        rules = extract_rules(chunks)
-
+        
         registry_path = _REPO_ROOT / "data" / req.company / "variables.json"
         registry = VariableRegistry(registry_path)
+        
+        rules = extract_rules(chunks, registry=registry)
         translated = translate_rules(rules, req.company, registry)
 
         pairs = match_rules(rules)

@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -39,6 +40,7 @@ _CACHE_DIR = _REPO_ROOT / _SETTINGS.get("cache_dir", "cache")
 _CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 _provider_instance: Optional[LLMProvider] = None
+_provider_lock = threading.Lock()
 
 
 def get_provider() -> LLMProvider:
@@ -46,30 +48,94 @@ def get_provider() -> LLMProvider:
     if _provider_instance is not None:
         return _provider_instance
 
-    which = os.environ.get("LLM_PROVIDER", "groq").lower()
-    if which == "groq":
-        from src.llm.groq_provider import GroqProvider
-        _provider_instance = GroqProvider()
-    elif which == "ollama":
-        from src.llm.ollama_provider import OllamaProvider
-        _provider_instance = OllamaProvider()
-    else:
-        raise ProviderUnavailable(
-            f"Unknown LLM_PROVIDER '{which}'. Expected 'groq' or 'ollama'."
-        )
-    return _provider_instance
+    with _provider_lock:
+        if _provider_instance is not None:
+            return _provider_instance
+
+        which = os.environ.get("LLM_PROVIDER", "groq").lower()
+        if which == "groq":
+            from src.llm.groq_provider import GroqProvider
+            _provider_instance = GroqProvider()
+        elif which == "ollama":
+            from src.llm.ollama_provider import OllamaProvider
+            _provider_instance = OllamaProvider()
+        else:
+            raise ProviderUnavailable(
+                f"Unknown LLM_PROVIDER '{which}'. Expected 'groq' or 'ollama'."
+            )
+        return _provider_instance
 
 
-def _cache_key(system: str, user: str, temperature: float, provider_name: str) -> str:
-    raw = json.dumps(
-        {"system": system, "user": user, "temperature": temperature, "provider": provider_name},
-        sort_keys=True,
-    )
+def _cache_key(system: str, user: str, temperature: float, provider_name: str | None = None) -> str:
+    payload: dict = {"system": system, "user": user, "temperature": temperature}
+    if provider_name is not None:
+        payload["provider"] = provider_name
+    raw = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
 def _cache_path(key: str) -> Path:
     return _CACHE_DIR / f"{key}.json"
+
+
+def _lookup_cached_response(
+    system: str,
+    user: str,
+    temperature: float,
+    cache_identity: str | None = None,
+) -> Optional[str]:
+    """Find a cached response without requiring a live LLM provider."""
+    lookup_user = cache_identity if cache_identity is not None else user
+    candidate_keys = [
+        _cache_key(system, lookup_user, temperature),
+        _cache_key(system, lookup_user, temperature, "groq"),
+        _cache_key(system, lookup_user, temperature, "ollama"),
+    ]
+
+    for path in _CACHE_DIR.glob("*.json"):
+        try:
+            entry = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        entry_user = entry.get("cache_identity") or entry.get("user")
+        if (
+            entry.get("system") == system
+            and entry_user == lookup_user
+            and entry.get("temperature") == temperature
+        ):
+            response = entry.get("response")
+            if isinstance(response, str):
+                return response
+
+    for key in candidate_keys:
+        path = _cache_path(key)
+        if path.exists():
+            try:
+                return json.loads(path.read_text())["response"]
+            except (json.JSONDecodeError, KeyError, OSError):
+                continue
+
+    # Legacy translate_z3 entries keyed on full prompt text
+    if cache_identity and cache_identity.startswith("translate_z3|"):
+        parts = cache_identity.split("|", 2)
+        if len(parts) == 3:
+            _, condition, action = parts
+            for path in _CACHE_DIR.glob("*.json"):
+                try:
+                    entry = json.loads(path.read_text())
+                except (json.JSONDecodeError, OSError):
+                    continue
+                user = entry.get("user", "")
+                if (
+                    entry.get("system") == system
+                    and f"Condition: {condition}" in user
+                    and f"Action: {action}" in user
+                    and entry.get("temperature") == temperature
+                ):
+                    response = entry.get("response")
+                    if isinstance(response, str):
+                        return response
+    return None
 
 
 def call_llm(
@@ -79,6 +145,7 @@ def call_llm(
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = None,
     use_cache: bool = True,
+    cache_identity: Optional[str] = None,
 ) -> str:
     """
     `stage` is one of the keys in config/settings.yaml's temperature/max_tokens
@@ -90,12 +157,19 @@ def call_llm(
     if max_tokens is None:
         max_tokens = _SETTINGS.get("max_tokens", {}).get(stage, _SETTINGS.get("max_tokens", {}).get("default", 1500))
 
-    provider = get_provider()
-    key = _cache_key(system, user, temperature, provider.name())
-    path = _cache_path(key)
+    if use_cache:
+        if cache_identity is not None:
+            cached = _lookup_cached_response(system, user, temperature, cache_identity)
+            if cached is not None:
+                return cached
+        cached = _lookup_cached_response(system, user, temperature, None)
+        if cached is not None:
+            return cached
 
-    if use_cache and path.exists():
-        return json.loads(path.read_text())["response"]
+    provider = get_provider()
+    lookup_user = cache_identity if cache_identity is not None else user
+    key = _cache_key(system, lookup_user, temperature, provider.name())
+    path = _cache_path(key)
 
     try:
         text = provider.complete(system=system, user=user, temperature=temperature, max_tokens=max_tokens)
@@ -103,8 +177,13 @@ def call_llm(
         raise
 
     path.write_text(json.dumps({
-        "system": system, "user": user, "temperature": temperature,
-        "provider": provider.name(), "stage": stage, "response": text,
+        "system": system,
+        "user": user,
+        "cache_identity": lookup_user,
+        "temperature": temperature,
+        "provider": provider.name(),
+        "stage": stage,
+        "response": text,
     }, indent=2))
     return text
 

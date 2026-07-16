@@ -58,6 +58,8 @@ class TranslatedRule:
     status: TranslationStatus
     condition_expr: Any = None   # z3.BoolRef, or None if failed
     action_expr: Any = None      # z3.BoolRef, or None if failed
+    condition_z3: str = ""       # original Z3 string for recompilation
+    action_z3: str = ""          # original Z3 string for recompilation
     variables: Dict[str, str] = field(default_factory=dict)  # name -> type
     failure_reason: Optional[str] = None
 

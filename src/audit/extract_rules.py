@@ -14,7 +14,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import List
+from typing import List, Optional, Any
 
 from src.core.schema import Chunk, Rule, Source
 from src.llm.client import call_llm
@@ -78,7 +78,7 @@ def _parse_rules_json(raw: str, source: Source, chunk_heading: str) -> List[Rule
     return rules
 
 
-def extract_rules(chunks: List[Chunk]) -> List[Rule]:
+def extract_rules(chunks: List[Chunk], registry: Optional[Any] = None) -> List[Rule]:
     """
     Stage 2: extract atomic rules from chunks via LLM.
 
@@ -89,6 +89,10 @@ def extract_rules(chunks: List[Chunk]) -> List[Rule]:
     Returns all extracted Rule objects, policy-sourced first.
     """
     prompt_template = _load_prompt()
+    if registry and hasattr(registry, "_types") and registry._types:
+        vocab = ", ".join(sorted(registry._types.keys()))
+        prompt_template += f"\n\nIMPORTANT: Use the following standard variables whenever possible. Only invent new ones if none of these fit:\n{vocab}"
+
     all_rules: List[Rule] = []
 
     for chunk in chunks:
@@ -97,6 +101,7 @@ def extract_rules(chunks: List[Chunk]) -> List[Rule]:
             system="You are a precise policy rule extractor. Output only valid JSON.",
             user=prompt,
             stage="extract_rules",
+            cache_identity=f"extract_rules|{chunk.source.value}|{chunk.heading}|{chunk.text}",
         )
         rules = _parse_rules_json(raw, chunk.source, chunk.heading)
         logger.info(

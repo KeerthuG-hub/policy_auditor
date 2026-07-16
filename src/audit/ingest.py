@@ -20,6 +20,22 @@ from src.core.schema import Chunk, Source
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _HEADING_RE = re.compile(r"^#{1,4}\s+(.+)")          # markdown headings
 _BOT_RULE_RE = re.compile(r"^RULE\s+(\w+)\s*:")       # bot DSL rule header
+_COMPANY_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def validate_company_name(company: str) -> None:
+    """
+    Reject anything that isn't a plain folder-name-safe token before it
+    ever reaches a Path join. Every API route that accepts a `company`
+    string from a request must call this first — it's the one thing
+    standing between a user-supplied string and `data/<company>/...` on
+    disk (e.g. company="../../etc" would otherwise walk the filesystem).
+    """
+    if not company or not _COMPANY_NAME_RE.match(company):
+        raise ValueError(
+            f"Invalid company name: {company!r}. Only letters, digits, "
+            f"underscores, and hyphens are allowed."
+        )
 
 
 def _split_by_headings(text: str, source: Source) -> List[Chunk]:
@@ -71,8 +87,12 @@ def ingest(company: str, data_dir: str | Path | None = None) -> List[Chunk]:
         company:  folder name under data/ (e.g. "meridian_goods").
         data_dir: override for the data/ root (testing).
 
-    Raises FileNotFoundError if the company folder doesn't exist.
+    Raises ValueError for a malformed company name (before any filesystem
+    access happens), FileNotFoundError if a validly-named company folder
+    doesn't exist.
     """
+    validate_company_name(company)
+
     base = Path(data_dir) if data_dir else _REPO_ROOT / "data"
     company_dir = base / company
 
@@ -98,3 +118,16 @@ def ingest(company: str, data_dir: str | Path | None = None) -> List[Chunk]:
         )
 
     return chunks
+
+
+def ingest_company(company: str, data_dir: str | Path | None = None) -> dict:
+    """
+    Convenience wrapper returning chunks split by source as a dict —
+    kept for callers/tests that want {"policy_chunks": [...], "bot_chunks": [...]}
+    instead of a flat list.
+    """
+    chunks = ingest(company, data_dir=data_dir)
+    return {
+        "policy_chunks": [c for c in chunks if c.source == Source.POLICY],
+        "bot_chunks": [c for c in chunks if c.source == Source.BOT],
+    }
