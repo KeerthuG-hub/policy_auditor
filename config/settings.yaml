@@ -12,6 +12,7 @@ temperature:
   extract_facts: 0.1
   clarify_question: 0.5
   constrained_phrasing: 0.4
+  standard_response: 0.4
   default: 0.0
 
 # Max tokens per stage.
@@ -21,6 +22,7 @@ max_tokens:
   extract_facts: 1500
   clarify_question: 300
   constrained_phrasing: 500
+  standard_response: 400
   default: 1500
 
 # Data directory (relative to repo root).

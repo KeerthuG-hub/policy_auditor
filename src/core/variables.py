@@ -10,6 +10,12 @@ seen during translation, not pre-declared per company. This is what keeps
 the registry generic - "days_since_delivery" becomes known as Int the first
 time some rule uses it arithmetically; a brand-new company with totally
 different variable names works with zero changes here.
+
+CHANGE LOG:
+  - Added `is_solver_resolvable(name)` as a convenience wrapper so Stage 8/9
+    can ask "will the solver ever be able to use this variable" without
+    importing z3_engine directly in every caller. No behavior change to
+    existing methods.
 """
 from __future__ import annotations
 
@@ -57,6 +63,16 @@ class VariableRegistry:
         if _NUMBER_RE.match(literal):
             return "Real" if "." in literal else "Int"
         return "Str"
+
+    def is_solver_resolvable(self, name: str) -> bool:
+        """True if this variable's declared type can be used by the Z3
+        sandboxed compiler (Int/Real/Bool). False for unknown/Str types.
+
+        Thin wrapper around z3_engine.variable_is_solver_resolvable so
+        Stage 8/9 callers don't need to import z3 machinery directly.
+        """
+        from src.core.z3_engine import variable_is_solver_resolvable
+        return variable_is_solver_resolvable(self.get(name))
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

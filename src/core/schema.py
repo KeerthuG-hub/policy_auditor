@@ -20,7 +20,6 @@ from typing import Any, Dict, List, Optional
 
 class Source(str, Enum):
     POLICY = "policy"
-    BOT = "bot"
 
 
 @dataclass
@@ -30,6 +29,7 @@ class Chunk:
     text: str
     order: int
     source: Source
+    version_id: Optional[str] = None
 
 
 @dataclass
@@ -41,6 +41,10 @@ class Rule:
     condition: str          # e.g. "days_since_delivery <= 30 AND item_used == false"
     action: str              # e.g. "refund_eligible == true"
     topic_hint: Optional[str] = None   # loose grouping key for Stage 4 matching
+    version_id: Optional[str] = None
+    # Every condition input used in live clarification must point to an
+    # exact phrase in raw_text. Rules without evidence are audit-only.
+    condition_evidence: Dict[str, str] = field(default_factory=dict)
 
 
 class TranslationStatus(str, Enum):
@@ -65,29 +69,32 @@ class TranslatedRule:
 
 
 class FindingStatus(str, Enum):
-    MATCH = "Match"
-    CONTRADICTION = "Contradiction"
+    DRIFTED = "Drifted"
     STALE = "Stale"
-    ORPHANED = "Orphaned"
+    NEW_RULE = "NewRule"
+    REMOVED_RULE = "RemovedRule"
+    CONSISTENT = "Consistent"
 
 
 @dataclass
 class Finding:
     """Output of Stage 4 (solver check), after Stage 5 sorts/dedupes them."""
-    policy_rule: Optional[Rule]
-    bot_rule: Optional[Rule]
+    old_rule: Optional[Rule]
+    new_rule: Optional[Rule]
     status: FindingStatus
     counterexample: Optional[Dict[str, Any]] = None
     detail: str = ""
+    summary: Optional[str] = None
 
     @property
     def severity_rank(self) -> int:
         # Lower = surfaces first. Deterministic, not LLM-decided (Stage 5).
         return {
-            FindingStatus.CONTRADICTION: 0,
+            FindingStatus.DRIFTED: 0,
             FindingStatus.STALE: 1,
-            FindingStatus.ORPHANED: 2,
-            FindingStatus.MATCH: 3,
+            FindingStatus.REMOVED_RULE: 2,
+            FindingStatus.NEW_RULE: 3,
+            FindingStatus.CONSISTENT: 4,
         }[self.status]
 
 

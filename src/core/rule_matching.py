@@ -1,103 +1,100 @@
-"""
-src/core/rule_matching.py
+"""Candidate matching for rules from two policy versions.
 
-Pairs policy rules with bot rules that appear to address the "same" topic,
-so Stage 4 (solve.py) knows which pairs to ask Z3 about.
+CHANGE LOG (fix for live-chat clarify-loop bug):
+  - extract_variable_names previously only filtered out a small hardcoded
+    stopword list ({"and","or","not","true","false","if","then"}) that
+    did NOT include the Z3 helper function names used in compiled
+    conditions (Implies, Distinct, Sum, Product, etc — see
+    z3_engine._Z3_SAFE_NAMES). A condition using e.g. Implies(...) would
+    have "Implies" extracted as if it were a customer-fact variable name.
+    Since no fact extraction will ever produce a fact literally named
+    "Implies", any rule using that helper could never be marked complete
+    by Stage 8 — the bot would ask for it forever and eventually hand off,
+    with no indication of why. The stopword set now matches
+    z3_engine._Z3_SAFE_NAMES exactly so both modules agree on what counts
+    as "a real variable" vs "a Z3 language keyword".
 
-v1 approach: match on overlapping variable names and/or topic_hint.
-Isolated in its own file so matching heuristics can evolve without
-touching the solver.
+  - (new) extract_variable_names also stripped quoted string literals
+    before tokenizing. A condition comparing against an enum-style
+    literal — e.g. item_condition == "unused", packaging_status ==
+    "original", item_tag == "Final Sale" — was having the WORDS INSIDE
+    the quotes ("unused", "original", "Final", "Sale", ...) extracted as
+    if each were its own separate variable name. Those aren't variables
+    at all (nothing will ever supply a customer fact named "unused"),
+    so any rule using a quoted enum comparison could never satisfy
+    Stage 2's evidence-grounding check (extract_rules.py, which reuses
+    this function) and was being silently dropped from the live-chat
+    rule set entirely. Same category of bug as the Z3-keyword fix above
+    — the fix is to exclude literal-only tokens the same way Z3 keyword
+    tokens are excluded.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set
+from typing import List, Optional, Set
 
-from src.core.schema import Rule, Source
+from src.core.schema import Rule
 
 _VAR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+# Matches a double- or single-quoted string literal so its contents can be
+# stripped before tokenizing — enum-style comparison values (e.g. "unused",
+# "Final Sale", "3PM EST") must never be mistaken for variable names.
+_QUOTED_LITERAL_RE = re.compile(r'"[^"]*"|\'[^\']*\'')
+
+# Keep in sync with z3_engine._Z3_SAFE_NAMES — anything usable as a bare
+# identifier inside a compiled Z3 condition/action that ISN'T a customer
+# fact must be excluded here, or it gets mistaken for a required variable
+# that can never be supplied.
 _STOPWORDS = {
-    "and", "or", "not", "true", "false", "if", "then",
+    "and", "or", "not", "implies", "if", "true", "false", "then",
+    "distinct", "sum", "product",
 }
 
 
 def extract_variable_names(condition_or_action: str) -> Set[str]:
-    tokens = _VAR_RE.findall(condition_or_action)
-    return {t for t in tokens if t.lower() not in _STOPWORDS and not t.isdigit()}
+    text_without_literals = _QUOTED_LITERAL_RE.sub(" ", condition_or_action)
+    return {
+        token for token in _VAR_RE.findall(text_without_literals)
+        if token.lower() not in _STOPWORDS
+    }
 
 
-def _normalize_topic(topic: Optional[str]) -> str:
-    if not topic:
-        return ""
-    return re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_")
-
-
-def _topic_overlap(a: Optional[str], b: Optional[str]) -> bool:
-    ta, tb = _normalize_topic(a), _normalize_topic(b)
-    if not ta or not tb:
-        return False
-    return ta == tb or ta in tb or tb in ta
+def _topic_overlap(left: Optional[str], right: Optional[str]) -> bool:
+    def normalise(value: Optional[str]) -> str:
+        return re.sub(r"[^a-z0-9]+", "_", (value or "").lower()).strip("_")
+    left, right = normalise(left), normalise(right)
+    return bool(left and right and (left == right or left in right or right in left))
 
 
 @dataclass
 class RulePair:
-    policy_rule: Optional[Rule]
-    bot_rule: Optional[Rule]
+    old_rule: Optional[Rule]
+    new_rule: Optional[Rule]
     shared_variables: Set[str]
 
 
-def _pair_score(policy_vars: Set[str], bot_vars: Set[str], policy: Rule, bot: Rule) -> int:
-    shared = policy_vars & bot_vars
-    score = len(shared) * 10
-    if _topic_overlap(policy.topic_hint, bot.topic_hint):
-        score += 5
-    return score
-
-
-def match_rules(rules: List[Rule]) -> List[RulePair]:
-    """Returns candidate pairs (policy, bot) plus unmatched rules."""
-    policy_rules = [r for r in rules if r.source == Source.POLICY]
-    bot_rules = [r for r in rules if r.source == Source.BOT]
-
-    policy_vars: Dict[str, Set[str]] = {
-        r.id: extract_variable_names(r.condition + " " + r.action) for r in policy_rules
-    }
-    bot_vars: Dict[str, Set[str]] = {
-        r.id: extract_variable_names(r.condition + " " + r.action) for r in bot_rules
-    }
-
+def match_versions(old_rules: List[Rule], new_rules: List[Rule]) -> List[RulePair]:
+    """Greedily match rules by shared variables and topic; retain additions/removals."""
     pairs: List[RulePair] = []
-    matched_policy_ids: Set[str] = set()
-    matched_bot_ids: Set[str] = set()
+    matched_new_ids: Set[str] = set()
 
-    # Greedy best-match pairing: each policy rule gets its highest-scoring bot
-    for p in policy_rules:
-        best_bot: Optional[Rule] = None
+    for old in old_rules:
+        old_vars = extract_variable_names(f"{old.condition} {old.action}")
+        best: Optional[Rule] = None
         best_shared: Set[str] = set()
         best_score = 0
+        for new in new_rules:
+            shared = old_vars & extract_variable_names(f"{new.condition} {new.action}")
+            score = len(shared) * 10 + (5 if _topic_overlap(old.topic_hint, new.topic_hint) else 0)
+            if (shared or _topic_overlap(old.topic_hint, new.topic_hint)) and score > best_score:
+                best, best_shared, best_score = new, shared, score
+        pairs.append(RulePair(old_rule=old, new_rule=best, shared_variables=best_shared))
+        if best:
+            matched_new_ids.add(best.id)
 
-        for b in bot_rules:
-            shared = policy_vars[p.id] & bot_vars[b.id]
-            score = _pair_score(policy_vars[p.id], bot_vars[b.id], p, b)
-            topic_only = score >= 5 and _topic_overlap(p.topic_hint, b.topic_hint)
-            if (shared or topic_only) and score > best_score:
-                best_score = score
-                best_bot = b
-                best_shared = shared
-
-        if best_bot is not None:
-            pairs.append(RulePair(policy_rule=p, bot_rule=best_bot, shared_variables=best_shared))
-            matched_policy_ids.add(p.id)
-            matched_bot_ids.add(best_bot.id)
-
-    for p in policy_rules:
-        if p.id not in matched_policy_ids:
-            pairs.append(RulePair(policy_rule=p, bot_rule=None, shared_variables=set()))
-
-    for b in bot_rules:
-        if b.id not in matched_bot_ids:
-            pairs.append(RulePair(policy_rule=None, bot_rule=b, shared_variables=set()))
-
+    for new in new_rules:
+        if new.id not in matched_new_ids:
+            pairs.append(RulePair(old_rule=None, new_rule=new, shared_variables=set()))
     return pairs

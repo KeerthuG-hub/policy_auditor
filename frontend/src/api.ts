@@ -8,27 +8,41 @@ const API_BASE = ''  // Vite proxy handles /audit and /chat
 
 export interface Finding {
   status: string
-  policy_rule_id: string | null
-  policy_rule_text: string | null
-  bot_rule_id: string | null
-  bot_rule_text: string | null
+  old_rule_id: string | null
+  old_rule_text: string | null
+  new_rule_id: string | null
+  new_rule_text: string | null
   counterexample: Record<string, unknown> | null
   detail: string
+  summary?: string | null
 }
 
-export interface AuditSummary {
+export interface Verification {
+  ok: boolean
+  checks: string[]
+  errors: string[]
+}
+
+export interface Version {
   id: string
+  uploaded_at: string
+  filename: string
+  label: string
+  summary?: string | null
+}
+
+export interface VersionTimeline {
   company: string
-  findings_count: number
+  current: string
+  versions: Version[]
+}
+
+export interface Comparison {
+  company: string
+  old_version: string
+  new_version: string
   counts: Record<string, number>
   findings: Finding[]
-}
-
-export interface AuditReport {
-  id: string
-  company: string
-  markdown: string
-  html: string
 }
 
 export interface ChatFact {
@@ -39,40 +53,55 @@ export interface ChatFact {
 
 export interface ChatResponse {
   session_id: string
-  role: string
-  content: string
+  reply: string
   lane: 'verified' | 'standard' | 'handoff'
-  facts: ChatFact[]
-  is_complete: boolean
+  trust_verified: boolean
+  counterexample: Record<string, unknown> | null
+  facts: Record<string, unknown>
   missing_variables: string[]
+  policy_version?: string | null
 }
 
 export interface ChatHistory {
   session_id: string
   messages: Array<{
-    id: string
     role: string
-    content: string
-    timestamp: string
+    text: string
     lane: string | null
+    trust_verified: boolean
+    timestamp: number
   }>
+}
+
+export interface HealthStatus {
+  status: string
+  provider: string
+  healthy: boolean
+  detail?: string
 }
 
 // ── API Functions ──────────────────────────────────────────
 
-export async function runAudit(company: string): Promise<AuditSummary> {
-  const res = await fetch(`${API_BASE}/audit/run`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ company }),
-  })
-  if (!res.ok) throw new Error(`Audit failed: ${res.statusText}`)
+export async function getVersions(company: string): Promise<VersionTimeline> {
+  const res = await fetch(`${API_BASE}/audit/versions/${company}`)
+  if (!res.ok) throw new Error(`Could not load policy history: ${res.statusText}`)
   return res.json()
 }
 
-export async function getAuditReport(auditId: string): Promise<AuditReport> {
-  const res = await fetch(`${API_BASE}/audit/report/${auditId}`)
-  if (!res.ok) throw new Error(`Report fetch failed: ${res.statusText}`)
+export async function uploadPolicy(company: string, file: File, label: string): Promise<Version> {
+  const body = new FormData()
+  body.append('company', company)
+  body.append('file', file)
+  body.append('label', label)
+  const res = await fetch(`${API_BASE}/audit/upload_version`, { method: 'POST', body })
+  if (!res.ok) throw new Error((await res.json()).detail || 'Could not upload policy')
+  return res.json()
+}
+
+export async function compareVersions(company: string, oldId: string, newId: string): Promise<Comparison> {
+  const params = new URLSearchParams({ company, old_id: oldId, new_id: newId })
+  const res = await fetch(`${API_BASE}/audit/compare?${params}`, { method: 'POST' })
+  if (!res.ok) throw new Error((await res.json()).detail || 'Could not compare policies')
   return res.json()
 }
 
@@ -96,8 +125,15 @@ export async function getChatHistory(sessionId: string): Promise<ChatHistory> {
   return res.json()
 }
 
-export async function healthCheck(): Promise<{ status: string; provider: string; healthy: boolean }> {
+export async function healthCheck(): Promise<HealthStatus> {
   const res = await fetch(`${API_BASE}/health`)
   if (!res.ok) throw new Error(`Health check failed: ${res.statusText}`)
   return res.json()
 }
+
+export async function getPolicyContent(company: string, versionId: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/audit/policy/${company}/${versionId}`)
+  if (!res.ok) throw new Error(`Could not load policy content: ${res.statusText}`)
+  return res.text()
+}
+

@@ -4,17 +4,17 @@ interface LaneIndicatorProps {
   lane: 'verified' | 'standard' | 'handoff'
 }
 
-const LANE_TEXT = {
-  verified: 'Verified Lane',
-  standard: 'Standard Lane',
-  handoff: 'Handoff Lane',
+const LABELS: Record<string, string> = {
+  verified: 'Verified',
+  standard: 'Grounded',
+  handoff: 'Escalated',
 }
 
 export function LaneIndicator({ lane }: LaneIndicatorProps) {
   return (
-    <div className={`lane-indicator ${lane}`}>
+    <span className={`lane-indicator ${lane}`}>
       <span className="lane-dot" />
-      <span>{LANE_TEXT[lane]}</span>
-    </div>
+      {LABELS[lane]}
+    </span>
   )
 }

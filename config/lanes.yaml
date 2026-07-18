@@ -17,6 +17,8 @@ meridian_goods:
       - "speak to a human"
       - "escalate"
       - "manager"
+      - "human agent"
+      - "real person"
     confidence_threshold: 0.6
 
 northwind_travel:

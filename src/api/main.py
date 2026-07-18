@@ -2,7 +2,8 @@
 src/api/main.py  —  FastAPI application
 
 Mounts audit and chat routers, CORS for the Vite frontend dev server,
-and a health/root endpoint.
+a root endpoint, and /health (used by the frontend sidebar status dot
+and healthCheck() in api.ts — previously called but never implemented).
 """
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.api.audit_routes import router as audit_router
 from src.api.chat_routes import router as chat_router
+from src.llm.base import ProviderUnavailable
+from src.llm.client import get_provider
 
 logging.basicConfig(
     level=logging.INFO,
@@ -47,12 +50,24 @@ app.include_router(chat_router)
 @app.get("/")
 def root():
     return {
-        "app": "Policy-Verified Chatbot Auditor",
+        "app": "Policy version manager",
         "docs": "/docs",
         "endpoints": {
-            "audit_run": "POST /audit/run",
-            "audit_report": "GET /audit/report/{id}",
+            "versions": "GET /audit/versions/{company}",
+            "upload": "POST /audit/upload_version",
+            "compare": "POST /audit/compare",
             "chat_message": "POST /chat/message",
             "chat_history": "GET /chat/history/{id}",
+            "health": "GET /health",
         },
     }
+
+
+@app.get("/health")
+def health():
+    """Provider health check — is the configured LLM provider reachable?"""
+    try:
+        provider = get_provider()
+        return {"status": "ok", "provider": provider.name(), "healthy": True}
+    except ProviderUnavailable as exc:
+        return {"status": "degraded", "provider": "none", "healthy": False, "detail": str(exc)}

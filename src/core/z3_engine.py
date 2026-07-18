@@ -4,6 +4,18 @@ src/core/z3_engine.py
 Thread-safe Z3 solver utilities shared by Stage 3 (compile) and Stage 4 (solve).
 Centralises expression compilation, variable unification, and compliance checks
 so solve.py stays free of LLM imports and translation stays consistent.
+
+CHANGE LOG (fix for live-chat clarify-loop bug):
+  - check_condition_with_facts no longer returns "unknown" for the ENTIRE
+    check just because one fact happens to be Str-typed (unrepresentable
+    in the sandboxed Z3 compiler). It now skips only that one fact/clause
+    and still evaluates every other fact that CAN be represented. This was
+    the root cause of rules with a mix of numeric/boolean facts and one
+    categorical fact (e.g. "packaging") never resolving to sat/unsat.
+  - Added `variable_is_solver_resolvable` so callers (Stage 8 completeness,
+    Stage 9 orchestration) can ask "is this variable ever going to be
+    usable by the solver" *before* asking the customer for it, instead of
+    discovering that only after the fact is already collected.
 """
 from __future__ import annotations
 
@@ -27,6 +39,10 @@ _solver_local = threading.local()
 _solver_lock = threading.Lock()
 _DEFAULT_TIMEOUT_MS = 5000
 
+# Types the sandboxed Z3 compiler can actually represent. "Str" is
+# intentionally excluded — see module docstring and make_z3_var.
+_SOLVER_RESOLVABLE_TYPES = frozenset({"Int", "Real", "Bool"})
+
 
 def _get_z3():
     import z3
@@ -42,6 +58,18 @@ def make_z3_var(name: str, vtype: str) -> Any:
     if vtype == "Real":
         return z3.Real(name)
     return z3.Int(name)
+
+
+def variable_is_solver_resolvable(vtype: Optional[str]) -> bool:
+    """True if a variable of this declared type can be used by the solver.
+
+    Str-typed variables are never resolvable here — the sandboxed compiler
+    has no string theory wired up. Callers should treat a Str-typed
+    "required" variable as unresolvable rather than waiting on it forever.
+    """
+    if vtype is None:
+        return False
+    return vtype.strip().capitalize() in _SOLVER_RESOLVABLE_TYPES
 
 
 def validate_z3_expression(expr_str: str) -> bool:
@@ -167,6 +195,68 @@ def check_sat(constraints: List[Any], timeout_ms: int = _DEFAULT_TIMEOUT_MS) -> 
         if result == z3.unsat:
             return "unsat", None
         return "unknown", None
+
+
+def check_condition_with_facts(
+    condition: Any,
+    facts: Dict[str, Any],
+    variables: Dict[str, str],
+    timeout_ms: int = _DEFAULT_TIMEOUT_MS,
+) -> str:
+    """Evaluate a compiled rule condition under concrete customer facts.
+
+    Returns ``sat`` when the condition holds, ``unsat`` when the supplied
+    facts rule it out, and ``unknown`` only when the solver itself times out
+    or genuinely cannot decide.
+
+    IMPORTANT (fixed behavior): a fact whose declared type can't be
+    represented by the sandboxed compiler (currently only "Str") is
+    SKIPPED, not treated as a reason to abort the whole check. Previously
+    a single categorical fact (e.g. packaging == "original") anywhere in
+    the facts dict caused this function to bail out to "unknown" even when
+    every other fact needed to decide the rule was present and usable.
+    Skipping just means: we don't add a constraint for that fact, so the
+    solver decides based on every fact it CAN use. If the condition
+    doesn't actually depend on the unrepresentable fact, this changes
+    nothing; if it does depend on it, the result may legitimately come
+    back "unknown" or non-committal for that sub-clause only, rather than
+    poisoning facts that have nothing to do with it.
+    """
+    constraints: List[Any] = [condition]
+    for name, value in facts.items():
+        vtype = variables.get(name)
+        if vtype is None:
+            # Fact doesn't correspond to any variable this rule declared.
+            # Nothing to add as a constraint; do not treat as unknown.
+            logger.debug(
+                "check_condition_with_facts: fact '%s' has no declared "
+                "variable type for this rule; ignoring.", name,
+            )
+            continue
+        if not variable_is_solver_resolvable(vtype):
+            # e.g. Str — cannot be safely compared in the sandboxed
+            # compiler. Skip this one fact only, don't abort everything.
+            logger.debug(
+                "check_condition_with_facts: fact '%s' has type '%s' "
+                "which the solver can't represent; skipping this fact "
+                "only.", name, vtype,
+            )
+            continue
+        if vtype == "Bool":
+            if not isinstance(value, bool):
+                logger.debug("Fact '%s' expected Bool, got %r; skipping.", name, value)
+                continue
+        elif vtype == "Int":
+            if not isinstance(value, int) or isinstance(value, bool):
+                logger.debug("Fact '%s' expected Int, got %r; skipping.", name, value)
+                continue
+        elif vtype == "Real":
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                logger.debug("Fact '%s' expected Real, got %r; skipping.", name, value)
+                continue
+        constraints.append(make_z3_var(name, vtype) == value)
+    result, _ = check_sat(constraints, timeout_ms)
+    return result
 
 
 def check_rule_compliance(

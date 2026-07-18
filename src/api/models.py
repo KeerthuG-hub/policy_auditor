@@ -1,49 +1,41 @@
-"""
-src/api/models.py  —  Pydantic request/response models for the API.
-
-Mirrors the schema.py dataclasses but as Pydantic models for FastAPI
-serialization. Keeps the API contract explicit and separate from the
-internal data flow.
-"""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-
 from pydantic import BaseModel, Field
 
 
-# ── Audit ────────────────────────────────────────────────────────────────
+class VersionResponse(BaseModel):
+    id: str
+    uploaded_at: str
+    filename: str
+    label: str = ""
+    summary: Optional[str] = None
 
-class AuditRunRequest(BaseModel):
-    company: str = Field(default="meridian_goods", description="Company folder name")
+
+class VersionListResponse(BaseModel):
+    company: str
+    current: str
+    versions: List[VersionResponse]
 
 
 class FindingResponse(BaseModel):
     status: str
-    policy_rule_id: Optional[str] = None
-    policy_rule_text: Optional[str] = None
-    bot_rule_id: Optional[str] = None
-    bot_rule_text: Optional[str] = None
+    old_rule_id: Optional[str] = None
+    old_rule_text: Optional[str] = None
+    new_rule_id: Optional[str] = None
+    new_rule_text: Optional[str] = None
     counterexample: Optional[Dict[str, Any]] = None
     detail: str = ""
+    summary: Optional[str] = None
 
 
-class AuditSummaryResponse(BaseModel):
-    id: str
+class CompareResponse(BaseModel):
     company: str
-    findings_count: int
+    old_version: str
+    new_version: str
     counts: Dict[str, int]
     findings: List[FindingResponse]
 
-
-class AuditReportResponse(BaseModel):
-    id: str
-    company: str
-    markdown: str
-    html: str
-
-
-# ── Chat ─────────────────────────────────────────────────────────────────
 
 class ChatMessageRequest(BaseModel):
     session_id: Optional[str] = None
@@ -59,6 +51,7 @@ class ChatMessageResponse(BaseModel):
     counterexample: Optional[Dict[str, Any]] = None
     facts: Dict[str, Any] = {}
     missing_variables: List[str] = []
+    policy_version: Optional[str] = None
 
 
 class ChatHistoryMessage(BaseModel):
