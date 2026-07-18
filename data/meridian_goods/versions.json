@@ -1,0 +1,25 @@
+{
+  "versions": [
+    {
+      "id": "v1",
+      "uploaded_at": "2026-01-10T10:00:00Z",
+      "filename": "policy_v1.md",
+      "label": "Initial policy \u2014 Jan 2026"
+    },
+    {
+      "id": "v2",
+      "uploaded_at": "2026-03-01T09:00:00Z",
+      "filename": "policy_v2.md",
+      "label": "Mar 2026 \u2014 Return window & shipping threshold update",
+      "summary": "We have updated our return policy to offer a full refund within 14 days of purchase for unused items in their original packaging, reducing the previous 30-day window."
+    },
+    {
+      "id": "v3",
+      "uploaded_at": "2026-05-15T09:00:00Z",
+      "filename": "policy_v3.md",
+      "label": "May 2026 \u2014 Final Sale credit, express fee & employee discount revision",
+      "summary": "We've updated our policy to allow for the possibility of a store credit, at our discretion, for items marked \"Final Sale\", although they are still not eligible for a full refund."
+    }
+  ],
+  "current": "v3"
+}

@@ -1,0 +1,25 @@
+{
+  "versions": [
+    {
+      "id": "v1",
+      "uploaded_at": "2026-07-18T07:40:20.927832Z",
+      "filename": "northwind_v1.md",
+      "label": "v1"
+    },
+    {
+      "id": "v2",
+      "uploaded_at": "2026-07-18T07:40:32.254536Z",
+      "filename": "northwind_v2.md",
+      "label": "v2",
+      "summary": "We have extended our free cancellation policy to allow for cancellations up to 72 hours before the departure date, giving you more flexibility and time to make changes to your plans."
+    },
+    {
+      "id": "v3",
+      "uploaded_at": "2026-07-18T07:43:24.224490Z",
+      "filename": "northwind_v3.md",
+      "label": "v3",
+      "summary": "We've updated our policy to allow non-refundable economy saver fare bookings to receive a partial refund of 10% of the ticket price, with the remaining amount issued as a travel credit."
+    }
+  ],
+  "current": "v3"
+}
